@@ -302,12 +302,17 @@ internal static class DownloadTaskRunner
 
         if (option.AutoSelect)
         {
-            if (basicStreams.Count != 0)
-                selectedStreams.Add(basicStreams.First());
+            var video = basicStreams.FirstOrDefault();
+            if (video != null)
+                selectedStreams.Add(video);
+            // HLS 音轨码率相同时优先选择视频关联的音频组，DASH/MSS 仍按声道数排序。
+            var linkedAudioId = extractor.ExtractorType == ExtractorType.HLS ? video?.AudioId : null;
             var langs = audios.DistinctBy(a => a.Language).Select(a => a.Language);
             foreach (var lang in langs)
             {
-                selectedStreams.Add(audios.Where(a => a.Language == lang).OrderByDescending(a => a.Bandwidth).ThenByDescending(GetOrder).First());
+                selectedStreams.Add(audios.Where(a => a.Language == lang).OrderByDescending(a => a.Bandwidth)
+                    .ThenByDescending(a => linkedAudioId != null && a.GroupId == linkedAudioId)
+                    .ThenByDescending(GetOrder).First());
             }
             selectedStreams.AddRange(subs);
         }
