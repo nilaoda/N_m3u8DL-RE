@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using N_m3u8DL_RE.CommandLine;
 using N_m3u8DL_RE.Common.Log;
 using N_m3u8DL_RE.Protocol;
@@ -12,9 +14,9 @@ internal static class WorkerHost
 {
     internal static async Task<int> RunConsoleAsync(CancellationToken cancellationToken = default)
     {
-        // stdin 的后台读取可能仍在等待父进程；交给进程退出回收，避免 Dispose 与读取竞争。
+        // 停止等待后，stdin 读取和 stdout 写入仍可能阻塞；交给进程退出回收，避免 Dispose 等待后台 I/O。
         var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false);
-        var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        var output = new StreamWriter(OpenProtocolOutput(), new UTF8Encoding(false));
         // 标准输出独占协议；遗留终端写入和诊断都转到 stderr。
         Console.SetOut(Console.Error);
         CustomAnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
@@ -24,6 +26,34 @@ internal static class WorkerHost
         });
         return await RunAsync(input, output, cancellationToken);
     }
+
+    private static Stream OpenProtocolOutput()
+    {
+        if (!Console.IsOutputRedirected)
+            return Console.OpenStandardOutput();
+
+        // Console 的标准输出流会吞掉断管错误；直接写入句柄，让传输层检测失联。
+        const int StdOutputHandle = -11;
+        const int StdOutputDescriptor = 1;
+        var windows = OperatingSystem.IsWindows();
+        var handle = new SafeFileHandle(windows ? GetStdHandle(StdOutputHandle) : (nint)StdOutputDescriptor, ownsHandle: false);
+        var stream = new FileStream(handle, FileAccess.Write, bufferSize: 1, isAsync: false);
+        if (!stream.CanSeek)
+        {
+            if (windows)
+                return stream;
+
+            stream.Dispose();
+            return new UnixProtocolOutput(StdOutputDescriptor);
+        }
+
+        // 普通文件保留原来的标准输出写入方式，包括 shell 的追加重定向。
+        stream.Dispose();
+        return Console.OpenStandardOutput();
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetStdHandle(int standardHandle);
 
     private static Func<Task<ExecutionResult>> PrepareTask(WorkerCommand command, TaskExecutionContext context)
     {

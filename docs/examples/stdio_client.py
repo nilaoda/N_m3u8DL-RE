@@ -328,22 +328,34 @@ class WorkerClient:
     async def read_events(self):
         async def receive():
             line = await self.process.stdout.readline()
-            return json.loads(line) if line else None
+            if not line:
+                return line, None
+            if not line.endswith(b"\n"):
+                raise RuntimeError("Worker 事件缺少换行符。")
+            return line, json.loads(line.decode("utf-8"))
 
-        ready = await asyncio.wait_for(receive(), timeout=10)
-        if not ready or ready.get("type") != "ready" or ready.get("protocolVersion") != 1:
+        def forward(line):
+            if self.args.json:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+
+        line, ready = await asyncio.wait_for(receive(), timeout=10)
+        if not isinstance(ready, dict) or ready.get("type") != "ready" or ready.get("protocolVersion") != 1:
             raise RuntimeError("Worker 未就绪或协议版本不兼容。")
-        if self.args.json:
-            print(json.dumps(ready, ensure_ascii=False), flush=True)
+        forward(line)
         if self.cancelling:
             await asyncio.wait_for(self.process.wait(), timeout=5)
             return 130
         await self.send("start", protocolVersion=1, **self.start_fields())
         self.started = True
-        while event := await receive():
-            if self.args.json:
-                print(json.dumps(event, ensure_ascii=False), flush=True)
+        while True:
+            line, event = await receive()
+            if not line:
+                break
+            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+                raise RuntimeError("Worker 返回无效事件。")
             kind = event["type"]
+            forward(line)
             if kind == "interaction":
                 if self.input_closed:
                     raise RuntimeError("输入已关闭，无法完成选择；无人值守运行请使用 --auto-select。")

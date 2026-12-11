@@ -35,6 +35,7 @@ internal sealed class StdioWorkerClient : IAsyncDisposable
         await process.StandardInput.BaseStream.FlushAsync();
     }
     public void CloseInput() => process.StandardInput.Close();
+    public void CloseOutput() => process.StandardOutput.Close();
     public async Task<JsonElement> Read(string type)
     {
         while (true)
@@ -49,10 +50,14 @@ internal sealed class StdioWorkerClient : IAsyncDisposable
                 return message;
         }
     }
+    public async Task<int> WaitForExit(TimeSpan timeout)
+    {
+        await process.WaitForExitAsync().WaitAsync(timeout);
+        return process.ExitCode;
+    }
     public async Task Exit(int code)
     {
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(code, process.ExitCode);
+        Assert.Equal(code, await WaitForExit(TimeSpan.FromSeconds(10)));
         Assert.Null(await process.StandardOutput.ReadLineAsync());
     }
     public async ValueTask DisposeAsync()

@@ -72,23 +72,34 @@ internal sealed class StdioTransport(TextReader input, TextWriter output) : IAsy
         // 部分平台的控制台管道读取不能被 CancellationToken 中断；在后台读取，
         // 会话结束时停止等待，使客户端保持 stdin 打开也不会妨碍 Worker 退出。
         var line = new StringBuilder();
+        var pendingCr = false;
         while (true)
         {
             var value = input.Read();
+            if (value == '\n')
+                break;
+            // 只有紧挨 LF 的 CR 属于行尾；暂存一个 CR，不增加正文缓冲区的上限。
+            if (pendingCr)
+                Append('\r');
             if (value < 0)
             {
                 if (line.Length == 0)
                     return null;
                 throw new InvalidDataException("Command must end with a newline.");
             }
-            if (value == '\n')
-                break;
-            if (line.Length >= WorkerProtocol.MaxMessageCharacters)
-                throw new InvalidDataException("Command exceeds the maximum message size.");
-            line.Append((char)value);
+            pendingCr = value == '\r';
+            if (!pendingCr)
+                Append((char)value);
         }
         return JsonSerializer.Deserialize(line.ToString(), WorkerJsonContext.Default.WorkerCommand)
             ?? throw new JsonException("Command must be an object.");
+
+        void Append(char value)
+        {
+            if (line.Length >= WorkerProtocol.MaxMessageCharacters)
+                throw new InvalidDataException("Command exceeds the maximum message size.");
+            line.Append(value);
+        }
     }
 
     internal async Task WriteAsync()
@@ -156,12 +167,13 @@ internal sealed class StdioTransport(TextReader input, TextWriter output) : IAsy
         var json = JsonSerializer.Serialize(message with { Sequence = ++sequence }, WorkerJsonContext.Default.WorkerEvent);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(disconnected.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
         // 标准管道的写入也可能是同步系统调用；超时后结束会话，不等待被父进程堵住的写线程。
         await Task.Run(async () =>
         {
-            await output.WriteLineAsync(json.AsMemory(), timeout.Token);
-            await output.FlushAsync(timeout.Token);
-        }).WaitAsync(timeout.Token);
+            await output.WriteLineAsync(json.AsMemory(), token);
+            await output.FlushAsync(token);
+        }).WaitAsync(token);
     }
 
     internal void Complete()

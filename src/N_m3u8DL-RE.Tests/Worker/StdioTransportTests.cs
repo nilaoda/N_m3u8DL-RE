@@ -1,6 +1,7 @@
 using System.Text.Json;
 using N_m3u8DL_RE.Protocol;
 using N_m3u8DL_RE.Runtime;
+using N_m3u8DL_RE.Tests.TestSupport;
 using N_m3u8DL_RE.Worker;
 
 namespace N_m3u8DL_RE.Tests.Worker;
@@ -19,6 +20,45 @@ public class StdioTransportTests
         stop.Cancel();
         Assert.Equal(1, await worker.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Contains("\"type\":\"ready\"", output.ToString());
+    }
+
+    [Fact]
+    public async Task BrokenOutputPipeStopsWorkerWhileInputRemainsOpen()
+    {
+        await using var worker = new StdioWorkerClient();
+        await worker.Read("ready");
+        worker.CloseOutput();
+        // With no task started, cancel emits an error and would otherwise keep reading stdin.
+        await worker.Send(new { type = "cancel", id = "force-write" });
+        Assert.Equal(1, await worker.WaitForExit(TimeSpan.FromSeconds(5)));
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task MaximumLengthCommandExcludesTheLineEnding(string delimiter)
+    {
+        const string body = """{"type":"cancel","id":"雪🙂"}""";
+        const string next = """{"type":"cancel","id":"next"}""";
+        using var input = new StringReader(body.PadRight(WorkerProtocol.MaxMessageCharacters) + delimiter + next + "\n");
+        using var output = new StringWriter();
+        await using var transport = new StdioTransport(input, output);
+        Assert.Equal("雪🙂", (await transport.ReadAsync(CancellationToken.None))?.Id);
+        Assert.Equal("next", (await transport.ReadAsync(CancellationToken.None))?.Id);
+    }
+
+    [Theory]
+    [InlineData(" \n")]
+    [InlineData(" \r\n")]
+    [InlineData("\r\r\n")] // Only the second CR is part of the delimiter.
+    public async Task OversizeCommandIsRejected(string suffix)
+    {
+        const string body = """{"type":"cancel","id":"雪🙂"}""";
+        using var input = new StringReader(body.PadRight(WorkerProtocol.MaxMessageCharacters) + suffix);
+        using var output = new StringWriter();
+        await using var transport = new StdioTransport(input, output);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => transport.ReadAsync(CancellationToken.None));
+        Assert.Equal("Command exceeds the maximum message size.", error.Message);
     }
 
     private sealed class WaitingReader : TextReader
