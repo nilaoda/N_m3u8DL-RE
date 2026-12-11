@@ -233,6 +233,8 @@ public static class ResString
     public static string liveIdleTimeoutReached => GetText("liveIdleTimeoutReached");
     public static string liveNetworkRetry => GetText("liveNetworkRetry");
     public static string liveNetworkTimeout => GetText("liveNetworkTimeout");
+    public static string liveInitStopTimeoutWithMedia => GetText("liveInitStopTimeoutWithMedia");
+    public static string liveInitStopTimeoutNoMedia => GetText("liveInitStopTimeoutNoMedia");
     public static string liveNetworkRecovered => GetText("liveNetworkRecovered");
     public static string liveSegmentUnavailable => GetText("liveSegmentUnavailable");
     public static string liveHlsSequenceChanged => GetText("liveHlsSequenceChanged");

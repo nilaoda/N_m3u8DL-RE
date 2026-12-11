@@ -102,20 +102,8 @@ internal class SimpleDownloader : IDownloader
             cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var des = Path.ChangeExtension(path, null);
 
-            // 已下载跳过
-            if (File.Exists(des))
-            {
-                speedContainer.AddDownloaded(new FileInfo(des).Length);
-                return (des, new DownloadResult() { ActualContentLength = 0, ActualFilePath = des });
-            }
-
-            // 已解密跳过
-            var dec = Path.Combine(Path.GetDirectoryName(des)!, Path.GetFileNameWithoutExtension(des) + "_dec" + Path.GetExtension(des));
-            if (File.Exists(dec))
-            {
-                speedContainer.AddDownloaded(new FileInfo(dec).Length);
-                return (dec, new DownloadResult() { ActualContentLength = 0, ActualFilePath = dec });
-            }
+            if (TryReuseExistingFile(des, speedContainer, cancellationToken) is { } cached)
+                return (cached.ActualFilePath, cached);
 
             if (singleFile)
             {
@@ -226,5 +214,23 @@ internal class SimpleDownloader : IDownloader
                 cancellationTokenSource = null;
             }
         }
+    }
+
+    internal static DownloadResult? TryReuseExistingFile(string destination, SpeedContainer speedContainer, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = destination;
+        if (!File.Exists(path))
+        {
+            path = Path.Combine(Path.GetDirectoryName(destination)!,
+                Path.GetFileNameWithoutExtension(destination) + "_dec" + Path.GetExtension(destination));
+            if (!File.Exists(path))
+                return null;
+        }
+
+        var size = new FileInfo(path).Length;
+        cancellationToken.ThrowIfCancellationRequested();
+        speedContainer.AddDownloaded(size);
+        return new DownloadResult { ActualContentLength = 0, ActualFilePath = path };
     }
 }

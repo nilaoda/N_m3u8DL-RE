@@ -9,7 +9,7 @@ internal sealed class StdioWorkerClient : IAsyncDisposable
     private readonly Process process;
     private readonly Task<string> error;
     public List<JsonElement> Messages { get; } = [];
-    public StdioWorkerClient()
+    public StdioWorkerClient(string? uiLanguage = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -19,6 +19,11 @@ internal sealed class StdioWorkerClient : IAsyncDisposable
         start.ArgumentList.Add(typeof(CommandInvoker).Assembly.Location);
         start.ArgumentList.Add("worker");
         start.ArgumentList.Add("--stdio");
+        if (uiLanguage != null)
+        {
+            start.ArgumentList.Add("--ui-language");
+            start.ArgumentList.Add(uiLanguage);
+        }
         process = Process.Start(start)!;
         error = process.StandardError.ReadToEndAsync();
     }

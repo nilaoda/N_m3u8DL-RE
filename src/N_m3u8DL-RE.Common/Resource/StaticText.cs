@@ -1914,6 +1914,18 @@ internal static class StaticText
             zhTW: "直播請求等待逾時",
             enUS: "Live request timed out"
         ),
+        ["liveInitStopTimeoutWithMedia"] = new TextContainer
+        (
+            zhCN: "停止录制后，轨道 {0} 的初始化文件下载超时，正在收尾并保存已录制的内容。",
+            zhTW: "停止錄製後，軌道 {0} 的初始化檔案下載逾時，正在收尾並儲存已錄製的內容。",
+            enUS: "Live init download timed out after stop for {0}; finalizing recorded media."
+        ),
+        ["liveInitStopTimeoutNoMedia"] = new TextContainer
+        (
+            zhCN: "停止录制后，轨道 {0} 的初始化文件下载超时，未录制到媒体内容。",
+            zhTW: "停止錄製後，軌道 {0} 的初始化檔案下載逾時，未錄製到媒體內容。",
+            enUS: "Live init download timed out after stop for {0}; no media was recorded."
+        ),
         ["liveHlsSequenceChanged"] = new TextContainer
         (
             zhCN: "HLS 分片源序号发生跳变（{0}）：{1} → {2}。可能是源重置、切换或清单窗口跳过，请检查录制连续性。",

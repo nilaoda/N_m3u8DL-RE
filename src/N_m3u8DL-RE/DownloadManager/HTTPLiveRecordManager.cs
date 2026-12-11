@@ -69,8 +69,9 @@ internal class HTTPLiveRecordManager
 
         using var state = new RecordingState();
         var context = TaskExecutionContext.Current;
-        using var cancelRegistration = context?.Control.CancellationToken.Register(state.Cancellation.Cancel) ?? default;
-        using var stopRegistration = context?.Control.StopToken.Register(state.Cancellation.Cancel) ?? default;
+        var control = context?.Control;
+        using var cancelRegistration = control?.CancellationToken.Register(state.Cancellation.Cancel) ?? default;
+        using var stopRegistration = control?.StopToken.Register(state.Cancellation.Cancel) ?? default;
         var isChannel = StreamExtractor.ExtractorType == ExtractorType.IPTV_M3U;
         var dirName = $"{DownloaderConfig.MyOptions.SaveName ?? NowDateTime.ToString("yyyy-MM-dd_HH-mm-ss")}_{taskId}_{OtherUtil.GetValidFileName(streamSpec.GroupId ?? "", "-")}_{streamSpec.Codecs}_{streamSpec.Bandwidth}_{streamSpec.Language}";
         var saveDir = DownloaderConfig.MyOptions.SaveDir ?? Environment.CurrentDirectory;
@@ -102,7 +103,27 @@ internal class HTTPLiveRecordManager
             return true;
         }
         // 列表解析和选择不建立直播连接；每个选中频道仅请求一次并读取自己的响应。
-        using var channelSource = isChannel ? await StreamExtractor.LoadLiveSourceAsync(streamSpec, state.Cancellation.Token) : null;
+        WebSourceResult? channelResponse = null;
+        if (isChannel)
+        {
+            try
+            {
+                channelResponse = await StreamExtractor.LoadLiveSourceAsync(streamSpec, state.Cancellation.Token);
+            }
+            catch (OperationCanceledException) when (state.Cancellation.IsCancellationRequested &&
+                control?.StopToken.IsCancellationRequested == true && !control.CancellationToken.IsCancellationRequested)
+            {
+                // 停止时还未完成连接或探测的频道没有要保存的内容。
+                return true;
+            }
+        }
+        using var channelSource = channelResponse;
+        if (isChannel)
+        {
+            context?.ThrowIfCancelled();
+            if (control?.StopToken.IsCancellationRequested == true)
+                return true;
+        }
         var source = channelSource ?? StreamExtractor.DirectSource ??
                      throw new InvalidDataException("HTTP live TS requires the original response stream.");
         var responseStream = source.Stream ??
@@ -249,6 +270,10 @@ internal class HTTPLiveRecordManager
         try
         {
             return await RecordStreamAsync(streamSpec, taskId, speedContainer, task);
+        }
+        catch (OperationCanceledException) when (TaskExecutionContext.Current?.Control.CancellationToken.IsCancellationRequested == true)
+        {
+            throw;
         }
         catch (Exception ex)
         {

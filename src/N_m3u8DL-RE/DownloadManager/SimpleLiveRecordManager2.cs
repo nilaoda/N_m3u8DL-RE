@@ -31,6 +31,7 @@ internal class SimpleLiveRecordManager2
 
     // 网络失败后每秒重试，尽快恢复请求，减少分片滑出直播窗口。
     private const int NetworkRetryDelaySeconds = 1;
+    private static readonly TimeSpan StopInitGracePeriod = TimeSpan.FromSeconds(5);
     IDownloader Downloader;
     DownloaderConfig DownloaderConfig;
     StreamExtractor StreamExtractor;
@@ -129,38 +130,48 @@ internal class SimpleLiveRecordManager2
             DownloadCancellationTokenSource.Cancel();
     }
 
-    private async Task<DownloadResult?> DownloadLiveSegmentAsync(MediaSegment segment, string path,
-        SpeedContainer speedContainer, Dictionary<string, string> headers, TimeSpan networkTimeout, int taskId, bool isInit = false)
+    private async Task<DownloadResult?> TakeLiveSegmentAsync(MediaSegment segment, string path, int taskId)
     {
-        if (!isInit)
+        var result = await DownloadQueues[taskId].TakeAsync(segment);
+        var destination = Path.ChangeExtension(path, null);
+        if (result is { Success: true } && result.ActualFilePath != destination)
         {
-            var result = await DownloadQueues[taskId].TakeAsync(segment);
-            var destination = Path.ChangeExtension(path, null);
-            if (result is { Success: true } && result.ActualFilePath != destination)
-            {
-                File.Move(result.ActualFilePath, destination);
-                result.ActualFilePath = destination;
-            }
-            return result;
+            File.Move(result.ActualFilePath, destination);
+            result.ActualFilePath = destination;
         }
+        return result;
+    }
+
+    private async Task<DownloadResult?> DownloadLiveInitAsync(MediaSegment segment, string path,
+        SpeedContainer speedContainer, Dictionary<string, string> headers, TimeSpan networkTimeout, CancellationToken initStopToken)
+    {
+        // 停止收尾的时限只约束网络请求；本地已有 init 仍可用于已入队的分片。
+        using var hardCancel = OperationCancellation.Link(DownloadCancellationTokenSource.Token);
+        if (initStopToken.CanBeCanceled && SimpleDownloader.TryReuseExistingFile(Path.ChangeExtension(path, null),
+            speedContainer, hardCancel.Token) is { } cached)
+            return cached;
+
+        using var initCancellation = CancellationTokenSource.CreateLinkedTokenSource(hardCancel.Token, initStopToken);
+        var token = initCancellation.Token;
         var reconnecting = false;
         while (true)
         {
             try
             {
                 var result = await Downloader.DownloadSegmentAsync(segment, path, speedContainer, headers,
-                    cancellationToken: DownloadCancellationTokenSource.Token, throwOnFailure: true, networkTimeout: networkTimeout);
+                    cancellationToken: token, throwOnFailure: true, networkTimeout: networkTimeout);
                 if (reconnecting)
                     Logger.Info(ResString.liveNetworkRecovered);
                 return result;
             }
-            catch (Exception ex) when (!DownloadCancellationTokenSource.IsCancellationRequested && RetryUtil.IsTransientNetworkError(ex))
+            catch (Exception ex) when (RetryUtil.IsTransientNetworkError(ex))
             {
+                token.ThrowIfCancellationRequested();
                 // 保留当前分片及原 init，网络恢复后重试；不要把临时断网误当成直播结束。
                 if (!reconnecting)
                     Logger.Warn(ResString.liveNetworkRetry);
                 reconnecting = true;
-                await Task.Delay(TimeSpan.FromSeconds(NetworkRetryDelaySeconds), DownloadCancellationTokenSource.Token);
+                await Task.Delay(TimeSpan.FromSeconds(NetworkRetryDelaySeconds), token);
             }
         }
     }
@@ -215,10 +226,10 @@ internal class SimpleLiveRecordManager2
 
     private static long GetRecordOrder(MediaSegment segment) => segment.RecordingIndex ?? segment.Index;
 
-    private void AddRecordedFileSize(int taskId, DownloadResult? result)
+    private void AddRecordedFileSize(int taskId, DownloadResult? result, long? actualSize = null)
     {
         if (DownloaderConfig.MyOptions.LiveRealTimeMerge || result is not { Success: true }) return;
-        var fileSize = new FileInfo(result.ActualFilePath).Length;
+        var fileSize = actualSize ?? new FileInfo(result.ActualFilePath).Length;
         RecordingSizeDic.AddOrUpdate(taskId, fileSize, (_, current) => current + fileSize);
     }
 
@@ -262,8 +273,10 @@ internal class SimpleLiveRecordManager2
         first?.Url == second?.Url && first?.StartRange == second?.StartRange &&
         first?.ExpectLength == second?.ExpectLength && first?.EncryptInfo.KID == second?.EncryptInfo.KID;
 
-    private async Task<bool> RecordStreamAsync(StreamSpec streamSpec, ProgressTask task, SpeedContainer speedContainer, BufferBlock<LiveSegmentBatch> source)
+    private async Task<bool> RecordStreamAsync(StreamSpec streamSpec, ProgressTask task, SpeedContainer speedContainer,
+        BufferBlock<LiveSegmentBatch> source, CancellationToken initStopToken)
     {
+        var context = TaskExecutionContext.Current;
         var baseTimestamp = PublishDateTime == null ? 0L : (long)(PublishDateTime.Value.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalMilliseconds;
         var decryptionBinaryPath = DownloaderConfig.MyOptions.DecryptionBinaryPath!;
         var mediaInit = streamSpec.Playlist?.MediaParts.FirstOrDefault()?.MediaInit;
@@ -280,7 +293,34 @@ internal class SimpleLiveRecordManager2
         long mergedBytesWritten = 0;
         WebVttSub currentVtt = new(); // 字幕流始终维护一个实例
         bool recordingFailed = false;
+        bool hasRecordedMedia = false;
         bool firstSub = true;
+        var unmergedDash = StreamExtractor.ExtractorType == ExtractorType.MPEG_DASH && !DownloaderConfig.MyOptions.LiveRealTimeMerge;
+
+        void RecordMedia(MediaSegment segment, DownloadResult result)
+        {
+            var size = new FileInfo(result.ActualFilePath).Length;
+            if (size == 0 && streamSpec.MediaType != MediaType.SUBTITLES)
+            {
+                recordingFailed = true;
+                return;
+            }
+
+            FileDic[segment] = result;
+            AddRecordedFileSize(task.Id, result, size);
+            if (size == 0)
+                return;
+
+            hasRecordedMedia = true;
+            if (unmergedDash && context != null)
+            {
+                // 已消费且后处理成功的分片和对应 init 一起登记；后续 Period 失败也不会丢失已录制的产物。
+                if (mediaInit != null)
+                    context.AddOutput(FileDic[mediaInit]!.ActualFilePath);
+                context.AddOutput(result.ActualFilePath);
+            }
+        }
+
         bool CompleteRecording()
         {
             if (fileOutputStream == null && TaskExecutionContext.Current?.IsWorker == true &&
@@ -293,7 +333,7 @@ internal class SimpleLiveRecordManager2
                 StopRecording();
                 return false;
             }
-            if (!DownloaderConfig.MyOptions.LiveRealTimeMerge)
+            if (!DownloaderConfig.MyOptions.LiveRealTimeMerge && !unmergedDash)
                 foreach (var result in FileDic.Values)
                     if (result is { Success: true })
                         TaskExecutionContext.Current?.AddOutput(result.ActualFilePath);
@@ -413,7 +453,22 @@ internal class SimpleLiveRecordManager2
                     var path = Path.Combine(tmpDir, initIndex == 0 ? "_init.mp4.tmp" : $"_init_{initIndex}.mp4.tmp");
                     initFiles.Add(Path.ChangeExtension(path, null));
                     recordingCleanup.TrackFile(initFiles[^1]);
-                    var result = await DownloadLiveSegmentAsync(mediaInit, path, speedContainer, headers, RequestTimeouts[task.Id].Read, task.Id, isInit: true);
+                    var hadPartialInit = initStopToken.CanBeCanceled && File.Exists(path);
+                    DownloadResult? result;
+                    try
+                    {
+                        result = await DownloadLiveInitAsync(mediaInit, path, speedContainer, headers, RequestTimeouts[task.Id].Read, initStopToken);
+                    }
+                    catch (OperationCanceledException) when (initStopToken.IsCancellationRequested &&
+                        !DownloadCancellationTokenSource.IsCancellationRequested && context?.Control.CancellationToken.IsCancellationRequested != true)
+                    {
+                        if (!hadPartialInit)
+                            recordingCleanup.DeleteFile(path);
+                        var warning = hasRecordedMedia ? ResString.liveInitStopTimeoutWithMedia : ResString.liveInitStopTimeoutNoMedia;
+                        Logger.Warn(string.Format(warning, name.RemoveMarkup()));
+                        recordingFailed |= !hasRecordedMedia;
+                        break;
+                    }
                     FileDic[mediaInit] = result;
                     if (result is not { Success: true })
                     {
@@ -481,11 +536,11 @@ internal class SimpleLiveRecordManager2
                     // 获取文件名
                     var filename = LiveSegmentTracker.GetFileName(seg, GetSegmentName(seg, allHasDatetime, SamePathDic[task.Id]));
                     var path = Path.Combine(tmpDir, filename + $".{streamSpec.Extension ?? "clip"}.tmp");
-                    var result = await DownloadLiveSegmentAsync(seg, path, speedContainer, headers, RequestTimeouts[task.Id].Read, task.Id);
-                    FileDic[seg] = result;
-                    if (result is not { Success: true })
+                    var result = await TakeLiveSegmentAsync(seg, path, task.Id);
+                    if (result is not { Success: true } || (streamSpec.MediaType != MediaType.SUBTITLES &&
+                        new FileInfo(result.ActualFilePath).Length == 0))
                     {
-                        // 首片无法获取时继续找可用分片，不能跳过媒体探测或 MSS init 重建。
+                        // 首片不可用时继续找可用分片，不能跳过媒体探测或 MSS init 重建。
                         recordingFailed = true;
                         continue;
                     }
@@ -571,7 +626,7 @@ internal class SimpleLiveRecordManager2
                             readInfo = true;
                         }
                     }
-                    AddRecordedFileSize(task.Id, result);
+                    RecordMedia(seg, result);
                     break;
                 }
 
@@ -587,14 +642,15 @@ internal class SimpleLiveRecordManager2
                         // 获取文件名
                         var filename = LiveSegmentTracker.GetFileName(seg, GetSegmentName(seg, allHasDatetime, SamePathDic[task.Id]));
                         var path = Path.Combine(tmpDir, filename + $".{streamSpec.Extension ?? "clip"}.tmp");
-                        var result = await DownloadLiveSegmentAsync(seg, path, speedContainer, headers, RequestTimeouts[task.Id].Read, task.Id);
-                        FileDic[seg] = result;
-                        if (result is { Success: true })
-                            task.Increment(1);
-                        else
+                        var result = await TakeLiveSegmentAsync(seg, path, task.Id);
+                        if (result is not { Success: true })
+                        {
                             recordingFailed = true;
+                            return;
+                        }
+                        task.Increment(1);
                         // 实时解密
-                        if (seg.IsEncrypted && DownloaderConfig.MyOptions.MP4RealTimeDecryption && result is { Success: true } && !string.IsNullOrEmpty(currentKID))
+                        if (seg.IsEncrypted && DownloaderConfig.MyOptions.MP4RealTimeDecryption && !string.IsNullOrEmpty(currentKID))
                         {
                             var enc = result.ActualFilePath;
                             var dec = Path.Combine(Path.GetDirectoryName(enc)!, Path.GetFileNameWithoutExtension(enc) + "_dec" + Path.GetExtension(enc));
@@ -607,7 +663,7 @@ internal class SimpleLiveRecordManager2
                             else if (DownloaderConfig.MyOptions.Keys is { Length: > 0 })
                                 throw new InvalidOperationException(ResString.decryptionFailed);
                         }
-                        AddRecordedFileSize(task.Id, result);
+                        RecordMedia(seg, result);
                     }
                     catch (Exception) when (!DownloadCancellationTokenSource.IsCancellationRequested)
                     {
@@ -617,15 +673,6 @@ internal class SimpleLiveRecordManager2
                         throw;
                     }
                 });
-
-                var missingSegments = FileDic.Where(entry => entry.Key.RecordingIndex != null && entry.Value is not { Success: true })
-                    .Select(entry => entry.Key).ToList();
-                if (missingSegments.Count > 0)
-                {
-                    recordingFailed = true;
-                    foreach (var missing in missingSegments)
-                        FileDic.TryRemove(missing, out _);
-                }
 
                 // 自动修复VTT raw字幕
                 if (DownloaderConfig.MyOptions.AutoSubtitleFix && streamSpec is { MediaType: Common.Enum.MediaType.SUBTITLES, Extension: not null } && streamSpec.Extension.Contains("vtt"))
@@ -780,6 +827,10 @@ internal class SimpleLiveRecordManager2
                 // 合并逻辑
                 if (DownloaderConfig.MyOptions.LiveRealTimeMerge)
                 {
+                    // 空批次仍推进时间轴，但不能创建空轨道或向已有输出追加孤立的 init。
+                    if (streamSpec.MediaType != MediaType.SUBTITLES && !FileDic.Any(entry => entry.Key.RecordingIndex != null))
+                        continue;
+
                     // 合并
                     var outputExt = "." + streamSpec.Extension;
                     if (streamSpec.Extension == null) outputExt = ".ts";
@@ -791,13 +842,6 @@ internal class SimpleLiveRecordManager2
                     }
 
                     var output = Path.Combine(saveDir, saveName + outputExt);
-
-                    // 移除无效片段
-                    var badKeys = FileDic.Where(i => i.Value == null).Select(i => i.Key);
-                    foreach (var badKey in badKeys)
-                    {
-                        FileDic!.Remove(badKey, out _);
-                    }
 
                     // 设置输出流
                     if (fileOutputStream == null)
@@ -1173,10 +1217,16 @@ internal class SimpleLiveRecordManager2
             Console.CancelKeyPress += handler;
         using var operation = OperationCancellation.Link(cancellationToken);
         using var registration = operation.Token.Register(() => StopRecording());
-        using var stopRegistration = context?.Control.StopToken.Register(() => StopRecording(cancelDownloads: false)) ?? default;
+        using var initStop = context?.IsWorker == true ? new CancellationTokenSource() : null;
+        using var stopRegistration = context?.Control.StopToken.Register(() =>
+        {
+            // 所有轨道共用收尾时限，仅限制 init 请求，已排队的媒体分片仍照常处理。
+            initStop?.CancelAfter(StopInitGracePeriod);
+            StopRecording(cancelDownloads: false);
+        }) ?? default;
         try
         {
-            return await StartRecordCoreAsync();
+            return await StartRecordCoreAsync(initStop?.Token ?? default);
         }
         finally
         {
@@ -1186,7 +1236,7 @@ internal class SimpleLiveRecordManager2
         }
     }
 
-    private async Task<bool> StartRecordCoreAsync()
+    private async Task<bool> StartRecordCoreAsync(CancellationToken initStopToken)
     {
         var takeLastCount = DownloaderConfig.MyOptions.LiveTakeCount;
         ConcurrentDictionary<int, SpeedContainer> SpeedContainerDic = new(); // 速度计算
@@ -1305,7 +1355,7 @@ internal class SimpleLiveRecordManager2
                     var task = kp.Value;
                     try
                     {
-                        Results[kp.Key] = await RecordStreamAsync(kp.Key, task, SpeedContainerDic[task.Id], BlockDic[task.Id]);
+                        Results[kp.Key] = await RecordStreamAsync(kp.Key, task, SpeedContainerDic[task.Id], BlockDic[task.Id], initStopToken);
                     }
                     catch (OperationCanceledException) when (DownloadCancellationTokenSource.IsCancellationRequested)
                     {
