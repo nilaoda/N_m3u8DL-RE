@@ -20,15 +20,16 @@ internal static class ProcessUtil
     }
 
     internal static async Task<Result> RunCommandAsync(string binary, string command, string workingDirectory,
-        Action<string> errorLine, bool loopbackInput = false, Action<string>? outputLine = null)
+        Action<string> errorLine, bool loopbackInput = false, Action<string>? outputLine = null,
+        bool inheritStandardOutput = false)
     {
         return await RunAsync(new ProcessStartInfo(binary, command), default, false, workingDirectory,
-            loopbackInput, errorLine, 16384, outputLine).ConfigureAwait(false);
+            loopbackInput, errorLine, 16384, outputLine, inheritStandardOutput).ConfigureAwait(false);
     }
 
     private static async Task<Result> RunAsync(ProcessStartInfo startInfo, CancellationToken token,
         bool printError, string? workingDirectory, bool loopbackInput, Action<string>? errorLine, int captureLimit,
-        Action<string>? outputLine)
+        Action<string>? outputLine, bool inheritStandardOutput = false)
     {
         using var operation = OperationCancellation.Link(token);
         token = operation.Token;
@@ -36,7 +37,7 @@ internal static class ProcessUtil
         startInfo.RedirectStandardInput = true;
         startInfo.UseShellExecute = false;
         startInfo.CreateNoWindow = true;
-        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardOutput = !inheritStandardOutput;
         startInfo.RedirectStandardError = true;
         if (workingDirectory != null)
             startInfo.WorkingDirectory = workingDirectory;
@@ -50,7 +51,8 @@ internal static class ProcessUtil
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         process.StandardInput.Close();
-        var output = outputLine == null ? ReadAsync(process.StandardOutput, false, captureLimit) : ReadLinesAsync(process.StandardOutput, outputLine, captureLimit);
+        var output = inheritStandardOutput ? Task.FromResult(string.Empty)
+            : outputLine == null ? ReadAsync(process.StandardOutput, false, captureLimit) : ReadLinesAsync(process.StandardOutput, outputLine, captureLimit);
         var error = errorLine == null ? ReadAsync(process.StandardError, printError, captureLimit) : ReadLinesAsync(process.StandardError, errorLine, captureLimit);
         try
         {

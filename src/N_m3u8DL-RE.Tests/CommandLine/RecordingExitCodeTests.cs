@@ -9,6 +9,58 @@ namespace N_m3u8DL_RE.Tests.CommandLine;
 public class RecordingExitCodeTests
 {
     [Fact]
+    public async Task LivePipeMuxCanWriteTransportStreamToCliStdout()
+    {
+        if (!HasTool("ffmpeg") || (!OperatingSystem.IsWindows() && !OnPath("mkfifo")))
+            return;
+        var root = Directory.CreateTempSubdirectory("live-pipe-stdout-").FullName;
+        try
+        {
+            await GenerateTsHls(root);
+            var manifest = await File.ReadAllTextAsync(Path.Combine(root, "source.m3u8"));
+            await using var server = new MediaFixtureServer(root, (path, revision) => path == "live.m3u8"
+                ? revision == 0 ? manifest.Replace("#EXT-X-ENDLIST", "") : manifest : null);
+            var info = new ProcessStartInfo("dotnet")
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+            };
+            info.Environment["RE_LIVE_PIPE_OPTIONS"] = "pipe:1";
+            info.Environment["RE_LIVE_PIPE_TMP_DIR"] = root;
+            string[] args = [typeof(CommandInvoker).Assembly.Location, server.Url + "live.m3u8", "--live-pipe-mux",
+                "--auto-select", "--no-config", "--no-log", "--log-level", "OFF", "--disable-update-check",
+                "--write-meta-json=false", "--live-wait-time", "1", "--save-dir", Path.Combine(root, "out"),
+                "--tmp-dir", Path.Combine(root, "tmp")];
+            foreach (var arg in args)
+                info.ArgumentList.Add(arg);
+            using var process = Process.Start(info)!;
+            using var output = new MemoryStream();
+            try
+            {
+                var stdout = process.StandardOutput.BaseStream.CopyToAsync(output);
+                var stderr = process.StandardError.ReadToEndAsync();
+                await Task.WhenAll(process.WaitForExitAsync(), stdout, stderr).WaitAsync(TimeSpan.FromSeconds(30));
+                Assert.True(process.ExitCode == 0, await stderr);
+                var bytes = output.ToArray();
+                // CLI may also print text; check repeated 188-byte MPEG-TS packet boundaries in the raw stdout.
+                Assert.Contains(Enumerable.Range(0, Math.Max(0, bytes.Length - 3 * 188)), i =>
+                    bytes[i] == 0x47 && bytes[i + 188] == 0x47 && bytes[i + 376] == 0x47 && bytes[i + 564] == 0x47);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task FatalLiveRefreshSetsNonzeroProcessExitCode()
     {
         if (!HasTool("ffmpeg"))

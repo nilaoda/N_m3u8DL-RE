@@ -89,8 +89,9 @@ internal static class PipeUtil
             command.Append($" -f mpegts -shortest \"{outputPath}\"");
         }
 
+        // CLI 的自定义目标可能是 pipe:1，媒体字节不能进入文本捕获；Worker 的 stdout 只用于协议。
         var result = ProcessUtil.RunCommandAsync(binary, command.ToString(), Environment.CurrentDirectory,
-            line => Logger.Warn(line)).GetAwaiter().GetResult();
+            line => Logger.Warn(line), inheritStandardOutput: !isWorker).GetAwaiter().GetResult();
         return result.ExitCode == 0;
     }
 }

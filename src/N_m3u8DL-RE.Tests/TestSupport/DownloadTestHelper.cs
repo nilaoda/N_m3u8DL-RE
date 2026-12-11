@@ -80,6 +80,11 @@ internal static class DownloadTestHelper
         "-hls_time", "2", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
         "-hls_segment_filename", Path.Combine(root, "media-%d.m4s"), Path.Combine(root, "source.m3u8"));
 
+    internal static Task GenerateTsHls(string root) => Run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+        "testsrc2=s=160x90:r=25", "-t", "6", "-c:v", "libx264", "-g", "50", "-bf", "0", "-f", "hls",
+        "-hls_time", "2", "-hls_list_size", "0", "-hls_segment_filename", Path.Combine(root, "media-%d.ts"),
+        Path.Combine(root, "source.m3u8"));
+
     internal static async Task<string[]> FrameHashes(string path)
     {
         // 加密用例还比较解码后的逐帧像素，避免简单画面使漏解密的问题未被发现。
