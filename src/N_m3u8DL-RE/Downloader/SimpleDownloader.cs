@@ -31,7 +31,9 @@ internal class SimpleDownloader : IDownloader
         cancellationToken = operation.Token;
         var url = segment.Url;
         var (des, dResult) = await DownClipAsync(url, savePath, speedContainer, segment.StartRange, segment.StopRange, headers, DownloaderConfig.MyOptions.DownloadRetryCount, singleFile, cancellationToken, throwOnFailure, networkTimeout);
-        if (dResult is { Success: true } && dResult.ActualFilePath != des)
+        if (dResult is not { Success: true } || dResult.ActualFilePath == des)
+            return dResult;
+        try
         {
             switch (segment.EncryptInfo.Method)
             {
@@ -78,6 +80,12 @@ internal class SimpleDownloader : IDownloader
             // 处理完成后改名
             File.Move(dResult.ActualFilePath, des);
             dResult.ActualFilePath = des;
+        }
+        catch
+        {
+            if (dResult.CreditedHttpBytes != 0)
+                speedContainer.AddDownloaded(-dResult.CreditedHttpBytes);
+            throw;
         }
         return dResult;
     }

@@ -40,14 +40,32 @@ internal static class DownloadUtil
         using var requestTimeout = networkTimeout == null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationTokenSource.Token);
         if (networkTimeout is { } timeout)
             requestTimeout!.CancelAfter(timeout);
+        long credited = 0;
+        void CreditWrittenBytes(int bytes)
+        {
+            credited += bytes;
+            speedContainer.AddDownloaded(bytes);
+        }
         try
         {
-            return await DownloadToFileCoreAsync(url, path, speedContainer, cancellationTokenSource, headers, fromPosition,
-                toPosition, requestTimeout, networkTimeout);
+            var result = await DownloadToFileCoreAsync(url, path, speedContainer, cancellationTokenSource, headers, fromPosition,
+                toPosition, requestTimeout, networkTimeout, CreditWrittenBytes);
+            if (result.Success)
+            {
+                result.CreditedHttpBytes = credited;
+                credited = 0;
+            }
+            return result;
         }
         catch (OperationCanceledException) when (!cancellationTokenSource.IsCancellationRequested && requestTimeout is { IsCancellationRequested: true })
         {
             throw new TimeoutException(ResString.liveNetworkTimeout);
+        }
+        finally
+        {
+            // 失败时只回退本次尝试写入的字节；已接收的流量和其他并发分片不受影响。
+            if (credited != 0)
+                speedContainer.AddDownloaded(-credited);
         }
     }
 
@@ -70,7 +88,7 @@ internal static class DownloadUtil
 
     private static async Task<DownloadResult> DownloadToFileCoreAsync(string url, string path, SpeedContainer speedContainer,
         CancellationTokenSource cancellationTokenSource, Dictionary<string, string>? headers, long? fromPosition, long? toPosition,
-        CancellationTokenSource? requestTimeout, TimeSpan? networkTimeout, int redirectCount = 0)
+        CancellationTokenSource? requestTimeout, TimeSpan? networkTimeout, Action<int> creditWrittenBytes, int redirectCount = 0)
     {
         // 跳转超限属于 URL 配置错误，不能进入直播的持续网络恢复循环。
         if (redirectCount > 10)
@@ -135,7 +153,7 @@ internal static class DownloadUtil
                         redirectedUrl = respHeaders.Location.AbsoluteUri;
                     }
                     return await DownloadToFileCoreAsync(redirectedUrl, path, speedContainer, cancellationTokenSource, headers,
-                        fromPosition, toPosition, requestTimeout, networkTimeout, redirectCount + 1);
+                        fromPosition, toPosition, requestTimeout, networkTimeout, creditWrittenBytes, redirectCount + 1);
                 }
             }
             response.EnsureSuccessStatusCode();
@@ -146,11 +164,15 @@ internal static class DownloadUtil
             using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
             using var responseStream = await response.Content.ReadAsStreamAsync(requestToken);
             var buffer = new byte[16 * 1024];
-            var size = 0;
+            async Task WriteChunkAsync(int size)
+            {
+                speedContainer.AddReceived(size);
+                await stream.WriteAsync(buffer.AsMemory(0, size));
+                creditWrittenBytes(size);
+            }
 
-            size = await ReadResponseAsync(responseStream, buffer, requestTimeout, networkTimeout, cancellationTokenSource.Token);
-            speedContainer.Add(size);
-            await stream.WriteAsync(buffer.AsMemory(0, size));
+            var size = await ReadResponseAsync(responseStream, buffer, requestTimeout, networkTimeout, cancellationTokenSource.Token);
+            await WriteChunkAsync(size);
             // 检测imageHeader
             bool imageHeader = ImageHeaderUtil.IsImageHeader(buffer);
             // 检测GZip（For DDP Audio）
@@ -158,8 +180,7 @@ internal static class DownloadUtil
 
             while ((size = await ReadResponseAsync(responseStream, buffer, requestTimeout, networkTimeout, cancellationTokenSource.Token)) > 0)
             {
-                speedContainer.Add(size);
-                await stream.WriteAsync(buffer.AsMemory(0, size));
+                await WriteChunkAsync(size);
                 // 限速策略
                 while (speedContainer.Downloaded > speedContainer.SpeedLimit)
                 {
