@@ -10,23 +10,24 @@ internal static class DownloadUtil
 {
     private static readonly HttpClient AppHttpClient = HTTPUtil.AppHttpClient;
 
-    private static async Task<DownloadResult> CopyFileAsync(string sourceFile, string path, SpeedContainer speedContainer, long? fromPosition = null, long? toPosition = null)
+    private static async Task<DownloadResult> CopyFileAsync(string sourceFile, string path, SpeedContainer speedContainer,
+        long? fromPosition, long? toPosition, Action<int> creditWrittenBytes, CancellationToken token)
     {
         using var inputStream = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var outputStream = new FileStream(path, FileMode.OpenOrCreate);
-        inputStream.Seek(fromPosition ?? 0L, SeekOrigin.Begin);
-        var expect = (toPosition ?? inputStream.Length) - inputStream.Position + 1;
-        if (expect == inputStream.Length + 1)
+        using var outputStream = new FileStream(path, FileMode.Create, FileAccess.Write);
+        inputStream.Position = fromPosition ?? 0;
+        var remaining = (toPosition ?? inputStream.Length - 1) - inputStream.Position + 1;
+        if (remaining < 0 || remaining > inputStream.Length - inputStream.Position)
+            throw new EndOfStreamException();
+        var buffer = new byte[Math.Min(remaining, 81920)];
+        while (remaining > 0)
         {
-            await inputStream.CopyToAsync(outputStream);
-            speedContainer.Add(inputStream.Length);
-        }
-        else
-        {
-            var buffer = new byte[expect];
-            _ = await inputStream.ReadAsync(buffer);
-            await outputStream.WriteAsync(buffer);
-            speedContainer.Add(buffer.Length);
+            var chunk = buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length));
+            await inputStream.ReadExactlyAsync(chunk, token);
+            speedContainer.AddReceived(chunk.Length);
+            await outputStream.WriteAsync(chunk, token);
+            creditWrittenBytes(chunk.Length);
+            remaining -= chunk.Length;
         }
         return new DownloadResult()
         {
@@ -52,7 +53,7 @@ internal static class DownloadUtil
                 toPosition, requestTimeout, networkTimeout, CreditWrittenBytes);
             if (result.Success)
             {
-                result.CreditedHttpBytes = credited;
+                result.CreditedBytes = credited;
                 credited = 0;
             }
             return result;
@@ -97,12 +98,13 @@ internal static class DownloadUtil
         if (url.StartsWith("file:"))
         {
             var file = new Uri(url).LocalPath;
-            return await CopyFileAsync(file, path, speedContainer, fromPosition, toPosition);
+            return await CopyFileAsync(file, path, speedContainer, fromPosition, toPosition, creditWrittenBytes, cancellationTokenSource.Token);
         }
         if (url.StartsWith("base64://"))
         {
             var bytes = Convert.FromBase64String(url[9..]);
-            await File.WriteAllBytesAsync(path, bytes);
+            await File.WriteAllBytesAsync(path, bytes, cancellationTokenSource.Token);
+            creditWrittenBytes(bytes.Length);
             return new DownloadResult()
             {
                 ActualContentLength = bytes.Length,
@@ -112,7 +114,8 @@ internal static class DownloadUtil
         if (url.StartsWith("hex://"))
         {
             var bytes = HexUtil.HexToBytes(url[6..]);
-            await File.WriteAllBytesAsync(path, bytes);
+            await File.WriteAllBytesAsync(path, bytes, cancellationTokenSource.Token);
+            creditWrittenBytes(bytes.Length);
             return new DownloadResult()
             {
                 ActualContentLength = bytes.Length,

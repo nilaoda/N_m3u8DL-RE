@@ -3,7 +3,7 @@ namespace N_m3u8DL_RE.Runtime;
 internal sealed record TrackSnapshot(string TrackId, string Phase, long? DownloadedBytes = null,
     long? ReceivedBytes = null, long? TotalBytes = null, double? Speed = null, long? CompletedSegments = null,
     long? TotalSegments = null, double? RecordedSeconds = null, double? Fraction = null,
-    long? ProcessedBytes = null, double? ProcessedSeconds = null);
+    long? ProcessedBytes = null, double? ProcessedSeconds = null, bool IsFinalSample = false);
 
 internal sealed record ExecutionResult(string Status, string[] Outputs, string? ErrorCode = null, string? ErrorMessage = null);
 

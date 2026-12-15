@@ -55,13 +55,13 @@ internal static class LargeSingleFileSplitUtil
             {
                 request.Headers.TryAddWithoutValidation(header.Key, header.Value);
             }
-            using var response = await HTTPUtil.AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            using var response = await HTTPUtil.AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, OperationCancellation.Token);
             response.EnsureSuccessStatusCode();
             bool supportsRangeRequests = response.Headers.Contains("Accept-Ranges");
 
             return supportsRangeRequests;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!OperationCancellation.Token.IsCancellationRequested)
         {
             Logger.DebugMarkUp(ex.Message);
             return false;
@@ -75,7 +75,7 @@ internal static class LargeSingleFileSplitUtil
         {
             httpRequestMessage.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
-        using var response = await HTTPUtil.AppHttpClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await HTTPUtil.AppHttpClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, OperationCancellation.Token);
         response.EnsureSuccessStatusCode();
         long totalSizeBytes = response.Content.Headers.ContentLength ?? 0;
 

@@ -445,7 +445,7 @@ internal static class DownloadTaskRunner
         }
 
 #if DEBUG
-        if (!context.IsWorker)
+        if (!context.IsWorker && !Console.IsInputRedirected && !Console.IsOutputRedirected)
         {
             Console.WriteLine("Press any key to continue...");
             Console.ReadKey();

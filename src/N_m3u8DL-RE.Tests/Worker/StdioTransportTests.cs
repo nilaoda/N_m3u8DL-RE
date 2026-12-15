@@ -87,17 +87,19 @@ public class StdioTransportTests
         observer.Progress(new TrackSnapshot("0", "downloading", DownloadedBytes: 4096, ReceivedBytes: 8192,
             Speed: 100, CompletedSegments: 2, TotalSegments: 2, Fraction: 1));
         observer.Progress(new TrackSnapshot("0", "merging", ProcessedBytes: 1024, Fraction: 0.25));
+        observer.Progress(new TrackSnapshot("0", "merging", DownloadedBytes: 5120, ReceivedBytes: 9216,
+            Fraction: 0.5, IsFinalSample: true));
         transport.Complete();
         await transport.WriteAsync();
         using var document = JsonDocument.Parse(output.ToString());
         var progress = document.RootElement.GetProperty("progress");
         Assert.Equal("merging", progress.GetProperty("phase").GetString());
-        Assert.Equal(4096, progress.GetProperty("downloadedBytes").GetInt64());
-        Assert.Equal(8192, progress.GetProperty("receivedBytes").GetInt64());
+        Assert.Equal(5120, progress.GetProperty("downloadedBytes").GetInt64());
+        Assert.Equal(9216, progress.GetProperty("receivedBytes").GetInt64());
         Assert.Equal(2, progress.GetProperty("completedSegments").GetInt64());
         Assert.Equal(2, progress.GetProperty("totalSegments").GetInt64());
         Assert.False(progress.TryGetProperty("speedBytesPerSecond", out _));
-        Assert.Equal(0.25, progress.GetProperty("fraction").GetDouble());
+        Assert.Equal(0.5, progress.GetProperty("fraction").GetDouble());
         Assert.Equal(1024, progress.GetProperty("processedBytes").GetInt64());
     }
 

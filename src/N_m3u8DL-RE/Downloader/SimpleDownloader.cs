@@ -83,8 +83,8 @@ internal class SimpleDownloader : IDownloader
         }
         catch
         {
-            if (dResult.CreditedHttpBytes != 0)
-                speedContainer.AddDownloaded(-dResult.CreditedHttpBytes);
+            if (dResult.CreditedBytes != 0)
+                speedContainer.AddDownloaded(-dResult.CreditedBytes);
             throw;
         }
         return dResult;
@@ -135,6 +135,7 @@ internal class SimpleDownloader : IDownloader
                 return (des, new DownloadResult
                 {
                     ActualFilePath = path, ActualContentLength = input.Length, RespContentLength = length,
+                    CreditedBytes = credited,
                     ImageHeader = ImageHeaderUtil.IsImageHeader(prefix),
                     GzipHeader = prefix.Length > 2 && prefix[0] == 0x1f && prefix[1] == 0x8b,
                 });
@@ -166,8 +167,6 @@ internal class SimpleDownloader : IDownloader
             // 调用下载
             var result = await DownloadUtil.DownloadToFileAsync(url, path, speedContainer, cancellationTokenSource, headers, fromPosition, toPosition, networkTimeout);
             return (des, result);
-
-            throw new Exception("please retry");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

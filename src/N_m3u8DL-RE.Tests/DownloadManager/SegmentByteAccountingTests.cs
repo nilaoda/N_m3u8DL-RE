@@ -12,8 +12,10 @@ namespace N_m3u8DL_RE.Tests.DownloadManager;
 [Collection("Download console")]
 public sealed class SegmentByteAccountingTests
 {
-    [Fact]
-    public async Task UnpublishedSegmentDoesNotRetainHttpProgress()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnpublishedSegmentDoesNotRetainHttpProgress(bool singleFile)
     {
         var root = Directory.CreateTempSubdirectory("segment-byte-accounting-").FullName;
         try
@@ -30,7 +32,7 @@ public sealed class SegmentByteAccountingTests
                 EncryptInfo = new EncryptInfo { Method = EncryptMethod.AES_128, Key = new byte[16], IV = new byte[16] }
             };
             var output = Path.Combine(root, "segment.bin");
-            await Assert.ThrowsAsync<CryptographicException>(() => downloader.DownloadSegmentAsync(segment, output + ".tmp", speed));
+            await Assert.ThrowsAsync<CryptographicException>(() => downloader.DownloadSegmentAsync(segment, output + ".tmp", speed, singleFile: singleFile));
             Assert.False(File.Exists(output));
             Assert.Equal(7, speed.RDownloaded);
             Assert.Equal(ciphertext.Length, speed.Received);

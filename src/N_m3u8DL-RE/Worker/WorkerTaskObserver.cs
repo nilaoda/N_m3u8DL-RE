@@ -41,7 +41,8 @@ internal sealed class WorkerTaskObserver(StdioTransport transport) : ITaskObserv
                 return;
             var now = Environment.TickCount64;
             var key = value.TrackId + ":" + value.Phase;
-            if (lastProgress.TryGetValue(key, out var previous) && now - previous < 250 && value.Fraction != 1)
+            if (!value.IsFinalSample && value.Fraction != 1 &&
+                lastProgress.TryGetValue(key, out var previous) && now - previous < 250)
                 return;
             lastProgress[key] = now;
         }

@@ -32,7 +32,7 @@ internal static class ProgressSession
         {
             var context = new TaskProgressContext(console);
             var previous = Stopwatch.GetTimestamp();
-            void Sample()
+            void Sample(bool final = false)
             {
                 var now = Stopwatch.GetTimestamp();
                 var elapsed = Stopwatch.GetElapsedTime(previous, now);
@@ -64,7 +64,7 @@ internal static class ProgressSession
                         execution.IsLive || speed.SingleSegment ? null : (long)taskMax,
                         durations?.TryGetValue(id, out var duration) == true ? duration.TotalSeconds : null,
                         processing != null ? media?.Fraction : !execution.IsLive && taskMax > 0 ? taskValue / taskMax : null,
-                        media?.Bytes, media?.Seconds));
+                        media?.Bytes, media?.Seconds, IsFinalSample: final));
                 }
             }
             using var stop = new CancellationTokenSource();
@@ -86,7 +86,7 @@ internal static class ProgressSession
             {
                 stop.Cancel();
                 await sampling;
-                Sample();
+                Sample(final: true);
             }
         }
         if (execution?.IsWorker == true)
