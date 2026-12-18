@@ -98,7 +98,7 @@ N_m3u8DL-RE channels.m3u -sv "name=^Channel:for=all" --live-record-limit 00:03:0
 | `mux` | 把视频、音频和字幕作为不同轨道放入同一文件，不将各输入首尾连接 |
 | `doctor` | 检查外部工具的路径、版本及系统环境；`--json` 可输出诊断报告 |
 
-三个文件工具都接受 `-i 文件`、`-i 目录`，也可用 `--input-dir 目录` 指定一个目录。`-i` 可重复，输入之间保持指定顺序；`--input-dir` 不能与 `-i` 混用。
+`concat`、`merge` 和 `mux` 都接受 `-i 文件`、`-i 目录`，也可用 `--input-dir 目录` 指定一个目录。`-i` 可重复，输入之间保持指定顺序；`--input-dir` 不能与 `-i` 混用。
 
 - 目录自动识别优先处理有 RE 轨道命名、init 或 parts 等布局的目录，选择匹配的 init 和解密分片；多轨道任务目录请使用 `mux`。单段 `parts` 目录可恢复，多段点播仍需分别处理。
 - 普通目录自动读取常见音视频文件（如 TS、MP4、MKV、M4A、AAC、MP3），`mux` 还读取 SRT、VTT、ASS 等字幕。普通目录不递归，文件按自然顺序排列，例如 `clip1.mp4`、`clip2.mp4`、`clip10.mp4`。
