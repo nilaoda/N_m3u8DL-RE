@@ -255,7 +255,7 @@ public static class FilterUtil
         // 取最新的N个分片
         if (selectedSteams.Any(x => x.Playlist!.MediaParts[0].MediaSegments.Count > takeLastCount))
         {
-            var skipCount = selectedSteams.Min(x => x.Playlist!.MediaParts[0].MediaSegments.Count) - takeLastCount + 1;
+            var skipCount = selectedSteams.Min(x => x.Playlist!.MediaParts[0].MediaSegments.Count) - takeLastCount;
             if (skipCount < 0) skipCount = 0;
             foreach (var item in selectedSteams)
             {
