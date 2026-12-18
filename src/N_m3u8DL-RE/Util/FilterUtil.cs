@@ -434,7 +434,7 @@ public static class FilterUtil
             return string.Empty;
 
         return language
-            .Split(new[] { '-', '_' }, StringSplitOptions.RemoveEmptyEntries)[0]
+            .Split(new[] { '-', '_' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(string.Empty)
             .ToLowerInvariant();
     }
 }
