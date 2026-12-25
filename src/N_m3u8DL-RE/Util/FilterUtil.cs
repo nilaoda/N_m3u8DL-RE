@@ -228,9 +228,9 @@ public static class FilterUtil
             return;
         }
         // 通过Date同步
-        if (selectedSteams.All(x => x.Playlist!.MediaParts[0].MediaSegments.All(x => x.DateTime != null)))
+        if (selectedSteams.All(x => x.Playlist!.MediaParts.SelectMany(p => p.MediaSegments).All(s => s.DateTime != null)))
         {
-            var minDate = selectedSteams.Max(s => s.Playlist!.MediaParts[0].MediaSegments.Min(s => s.DateTime))!;
+            var minDate = selectedSteams.Max(s => s.Playlist!.MediaParts.SelectMany(p => p.MediaSegments).Min(s => s.DateTime))!;
             foreach (var item in selectedSteams)
             {
                 foreach (var part in item.Playlist!.MediaParts)
@@ -242,7 +242,7 @@ public static class FilterUtil
         }
         else // 通过index同步
         {
-            var minIndex = selectedSteams.Max(s => s.Playlist!.MediaParts[0].MediaSegments.Min(s => s.Index));
+            var minIndex = selectedSteams.Max(s => s.Playlist!.MediaParts.SelectMany(p => p.MediaSegments).Min(s => s.Index));
             foreach (var item in selectedSteams)
             {
                 foreach (var part in item.Playlist!.MediaParts)
@@ -253,18 +253,25 @@ public static class FilterUtil
         }
 
         // 取最新的N个分片
-        if (selectedSteams.Any(x => x.Playlist!.MediaParts[0].MediaSegments.Count > takeLastCount))
+        if (selectedSteams.Any(x => x.SegmentsCount > takeLastCount))
         {
-            var skipCount = selectedSteams.Min(x => x.Playlist!.MediaParts[0].MediaSegments.Count) - takeLastCount + 1;
+            var skipCount = selectedSteams.Min(x => x.SegmentsCount) - takeLastCount + 1;
             if (skipCount < 0) skipCount = 0;
             foreach (var item in selectedSteams)
             {
+                // 各 MediaPart 属于同一条时间线，从最早的分片开始跳过
+                var remaining = skipCount;
                 foreach (var part in item.Playlist!.MediaParts)
                 {
-                    part.MediaSegments = part.MediaSegments.Skip(skipCount).ToList();
+                    var skipped = Math.Min(remaining, part.MediaSegments.Count);
+                    part.MediaSegments = part.MediaSegments.Skip(skipped).ToList();
+                    remaining -= skipped;
                 }
             }
         }
+
+        foreach (var item in selectedSteams.Where(x => x.SegmentsCount > 0))
+            item.Playlist!.RemoveEmptyParts();
     }
 
     /// <summary>
