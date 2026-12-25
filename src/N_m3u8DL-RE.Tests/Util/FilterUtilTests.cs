@@ -166,4 +166,86 @@ public class FilterUtilTests
 
         result.ShouldBeSameAs(segments);
     }
+
+    [Theory]
+    [InlineData(true, new[] { 6, 2, 4 })]
+    [InlineData(false, new[] { 6, 2, 4 })]
+    [InlineData(true, new[] { 2, 2, 8 })]
+    [InlineData(true, new[] { 6, 3, 1 })]
+    public void SyncStreams_KeepsTheSameHlsSegmentsWithAndWithoutDiscontinuities(bool withDateTime, int[] partSizes)
+    {
+        var continuous = LiveHls(withDateTime, 0, partSizes.Sum());
+        var discontinuous = LiveHls(withDateTime, 0, partSizes);
+
+        FilterUtil.SyncStreams([continuous], takeLastCount: 4);
+        FilterUtil.SyncStreams([discontinuous], takeLastCount: 4);
+
+        Assert.Equal(Indexes(continuous), Indexes(discontinuous));
+    }
+
+    [Fact]
+    public void SyncStreams_KeepsPartBoundariesAndRemovesEmptiedHlsParts()
+    {
+        var stream = LiveHls(true, 0, 6, 3, 2);
+
+        FilterUtil.SyncStreams([stream], takeLastCount: 5);
+
+        var parts = stream.Playlist!.MediaParts;
+        Assert.Equal([1L, 2L], parts.Select(part => part.DiscontinuitySequence));
+        Assert.Equal([9L, 10L], parts[1].MediaSegments.Select(segment => segment.Index));
+    }
+
+    [Fact]
+    public void SyncStreams_AlignsHlsStreamsWithDifferentDiscontinuities()
+    {
+        var expected = LiveHls(true, 0, 12);
+        var expectedAudio = LiveHls(true, 6, 6);
+        var video = LiveHls(true, 0, 6, 2, 4);
+        var audio = LiveHls(true, 6, 2, 4);
+
+        FilterUtil.SyncStreams([expected, expectedAudio], takeLastCount: 4);
+        FilterUtil.SyncStreams([video, audio], takeLastCount: 4);
+
+        Assert.Equal(Indexes(expected), Indexes(video));
+        Assert.Equal(Indexes(expectedAudio), Indexes(audio));
+    }
+
+    [Fact]
+    public void SyncStreams_FallsBackToTheIndexWhenALaterHlsPartHasNoDateTime()
+    {
+        var stream = LiveHls(true, 0, 6, 6);
+        stream.Playlist!.MediaParts[1].MediaSegments.ForEach(segment => segment.DateTime = null);
+
+        FilterUtil.SyncStreams([stream], takeLastCount: 4);
+
+        Assert.Equal(1, Assert.Single(stream.Playlist.MediaParts).DiscontinuitySequence);
+        Assert.Equal(11, Indexes(stream)[^1]);
+    }
+
+    private static StreamSpec LiveHls(bool withDateTime, long firstIndex, params int[] partSizes)
+    {
+        var epoch = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var index = firstIndex;
+        return new StreamSpec
+        {
+            Playlist = new Playlist
+            {
+                IsLive = true,
+                MediaParts = partSizes.Select((size, part) => new MediaPart
+                {
+                    DiscontinuitySequence = part,
+                    MediaSegments = Enumerable.Range(0, size).Select(_ => new MediaSegment
+                    {
+                        Index = index,
+                        Duration = 1,
+                        DateTime = withDateTime ? epoch.AddSeconds(index) : null,
+                        Url = $"https://example.test/{index++}.ts",
+                    }).ToList(),
+                }).ToList(),
+            },
+        };
+    }
+
+    private static List<long> Indexes(StreamSpec stream) =>
+        stream.Playlist!.MediaParts.SelectMany(part => part.MediaSegments).Select(segment => segment.Index).ToList();
 }
