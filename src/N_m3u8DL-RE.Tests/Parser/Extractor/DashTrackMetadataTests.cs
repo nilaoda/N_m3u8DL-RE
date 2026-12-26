@@ -363,6 +363,61 @@ public class DashTrackMetadataTests
         }
     }
 
+    [Theory]
+    [InlineData("25", 25.0)]
+    [InlineData("60", 60.0)]
+    [InlineData("30.0", 30.0)]
+    [InlineData("50/1", 50.0)]
+    [InlineData("24000/1001", 23.976)]
+    [InlineData("0", null)]
+    [InlineData("25/0", null)]
+    [InlineData("unknown", null)]
+    public async Task FrameRateIsReadAsIntegerOrFractionOnBothLevels(string value, double? expected)
+    {
+        var attribute = $"frameRate=\"{value}\"";
+        foreach (var video in new[] { Video(attribute, "", "v1"), Video("", attribute, "v1") })
+        {
+            var stream = Assert.Single(await Parse(video));
+            Assert.Equal(expected, stream.FrameRate);
+            var selected = FilterUtil.DoFilterKeep([stream], new StreamFilter { FrameRateReg = new("^\\d"), For = "all" });
+            Assert.Equal(expected != null, selected.Contains(stream));
+        }
+    }
+
+    [Fact]
+    public async Task VideoSizeOnAdaptationSetIsDisplayedSelectableAndLinksDefaultTracks()
+    {
+        // Shaka Packager 在各 Representation 尺寸相同时只把 width/height 写在 AdaptationSet 上
+        var streams = await Parse(Video("width=\"1280\" height=\"720\" frameRate=\"25\"", "", "v1", "v2") +
+            Adaptation("audio") + Adaptation("text", adaptationAttributes: "contentType=\"text\""));
+        var videos = streams.Where(s => s.MediaType == null).ToList();
+        Assert.Equal(2, videos.Count);
+        Assert.All(videos, video =>
+        {
+            Assert.Equal("1280x720", video.Resolution);
+            Assert.Equal("audio", video.AudioId);
+            Assert.Equal("text", video.SubtitleId);
+            Assert.Contains("1280x720", video.ToString());
+        });
+        Assert.Equal(videos, FilterUtil.DoFilterKeep(streams, new StreamFilter { ResolutionReg = new("1280"), For = "all" }));
+    }
+
+    [Fact]
+    public async Task RepresentationVideoAttributesOverrideAdaptationSet()
+    {
+        var stream = Assert.Single(await Parse(Video("width=\"1920\" height=\"1080\" frameRate=\"50\"",
+            "width=\"640\" height=\"360\" frameRate=\"25\"", "v1")));
+        Assert.Equal("640x360", stream.Resolution);
+        Assert.Equal(25, stream.FrameRate);
+    }
+
+    private static string Video(string adaptationAttributes, string representationAttributes, params string[] ids) => $$"""
+        <AdaptationSet mimeType="video/mp4" codecs="avc1.64001f" {{adaptationAttributes}}>
+          <SegmentTemplate timescale="1" duration="2" initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-$Number$.m4s"/>
+          {{string.Concat(ids.Select((id, i) => $"<Representation id=\"{id}\" bandwidth=\"{(i + 1) * 1000000}\" {representationAttributes}/>"))}}
+        </AdaptationSet>
+        """;
+
     private static Task<List<StreamSpec>> ParsePeriods(string first, string second) =>
         new DASHExtractor2(new ParserConfig { Url = "https://example.test/vod.mpd" }).ExtractStreamsAsync(
             $"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT8S\"><Period duration=\"PT4S\">{first}</Period><Period duration=\"PT4S\">{second}</Period></MPD>");

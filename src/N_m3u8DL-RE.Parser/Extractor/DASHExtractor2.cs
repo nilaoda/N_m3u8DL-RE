@@ -53,11 +53,17 @@ internal partial class DASHExtractor2 : IExtractor
     private double? GetFrameRate(XElement element)
     {
         var frameRate = element.Attribute("frameRate")?.Value;
-        if (frameRate == null || !frameRate.Contains('/')) return null;
-        
-        var d = Convert.ToDouble(frameRate.Split('/')[0]) / Convert.ToDouble(frameRate.Split('/')[1]);
-        frameRate = d.ToString("0.000");
-        return Convert.ToDouble(frameRate);
+        if (frameRate == null) return null;
+
+        // 帧率可以是整数(25)，也可以是分数(30000/1001)
+        var parts = frameRate.Split('/', 2);
+        var denominator = 1d;
+        if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var numerator) ||
+            (parts.Length == 2 && !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out denominator)))
+            return null;
+
+        var d = Math.Round(numerator / denominator, 3);
+        return double.IsFinite(d) && d > 0 ? d : null;
     }
 
     public Task<List<StreamSpec>> ExtractStreamsAsync(string rawText)
@@ -200,8 +206,11 @@ internal partial class DASHExtractor2 : IExtractor
                     streamSpec.Bandwidth = Convert.ToInt32(bandwidth?.Value ?? "0");
                     streamSpec.Codecs = representation.Attribute("codecs")?.Value ?? adaptationSet.Attribute("codecs")?.Value;
                     streamSpec.Language = FilterLanguage(representation.Attribute("lang")?.Value ?? adaptationSet.Attribute("lang")?.Value);
-                    streamSpec.FrameRate = frameRate ?? GetFrameRate(representation);
-                    streamSpec.Resolution = representation.Attribute("width")?.Value != null ? $"{representation.Attribute("width")?.Value}x{representation.Attribute("height")?.Value}" : null;
+                    // 公共属性可以写在 AdaptationSet 上，Representation 上的值优先
+                    streamSpec.FrameRate = GetFrameRate(representation) ?? frameRate;
+                    var width = (representation.Attribute("width") ?? adaptationSet.Attribute("width"))?.Value;
+                    var height = (representation.Attribute("height") ?? adaptationSet.Attribute("height"))?.Value;
+                    streamSpec.Resolution = width != null ? $"{width}x{height}" : null;
                     streamSpec.Url = MpdUrl;
                     streamSpec.MediaType = mimeType.Split('/')[0] switch
                     {
