@@ -30,6 +30,7 @@ internal partial class SimpleDownloadManager
         var logMessages = new HashSet<string>();
         var cache = new VodInitCache(Path.Combine(partsDir, "_init-cache"));
         var sharedInitInfoCache = new VodInitInfoCache(DownloaderConfig.MyOptions.FFmpegBinaryPath!);
+        var sampleAesKey = GetSampleAesKeys(parts.SelectMany(p => p.MediaSegments)).FirstOrDefault();
 
         for (var i = 0; i < parts.Count; i++)
         {
@@ -70,6 +71,7 @@ internal partial class SimpleDownloadManager
             manager.initCache = cache;
             manager.initInfoCache = sharedInitInfoCache;
             manager.partLogMessages = logMessages;
+            manager.fallbackSampleAesKey = sampleAesKey;
             manager.hlsMediaOrigins = hlsMediaOrigins;
             manager.hlsMediaReady = hlsMediaReady;
             manager.hlsSubtitleOnlyCuts = hlsSubtitleOnlyCuts;

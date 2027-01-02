@@ -10,6 +10,7 @@ using System.Text;
 using N_m3u8DL_RE.Common.Util;
 using N_m3u8DL_RE.Processor;
 using N_m3u8DL_RE.Config;
+using N_m3u8DL_RE.Crypto;
 using N_m3u8DL_RE.Util;
 using N_m3u8DL_RE.DownloadManager;
 using N_m3u8DL_RE.CommandLine;
@@ -548,6 +549,9 @@ internal class Program
         }
         else
         {
+            if (option.Keys is not { Length: > 0 } && option.KeyTextFile == null && selectedStreams.Any(s => s.Playlist?.MediaParts.Any(p =>
+                    p.MediaInit != null && p.MediaSegments.Any(segment => SampleAESUtil.CanDecrypt(segment.EncryptInfo))) == true))
+                Logger.WarnMarkUp($"[darkorange3_1]{ResString.sampleAesLiveMp4}[/]");
             var sldm = new SimpleLiveRecordManager2(downloadConfig, selectedStreams, extractor);
             result = await sldm.StartRecordAsync();
         }

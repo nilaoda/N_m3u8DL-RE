@@ -154,6 +154,31 @@ public class DefaultHLSKeyProcessorTests
         });
     }
 
+    [Fact]
+    public void Process_UsesCustomKeyForSampleAesWithoutFetchingDrmUri()
+    {
+        var info = Process(new DefaultHLSKeyProcessor(), new ParserConfig { CustomeKey = Aes128Key }, "skd://key", "SAMPLE-AES", "0x01");
+        info.Method.ShouldBe(EncryptMethod.SAMPLE_AES);
+        info.Key.ShouldBe(Aes128Key);
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(32)]
+    public void Process_RejectsCustomSampleAesKeyWithInvalidLength(int length)
+    {
+        Should.Throw<InvalidHLSKeyException>(() => Process(new DefaultHLSKeyProcessor(),
+            new ParserConfig { CustomeKey = InvalidKey(length) }, "skd://key", "SAMPLE-AES", "0x01"));
+    }
+
+    [Fact]
+    public void Process_KeepsUnusableSampleAesKeyFromPlaylist()
+    {
+        // 此类流仍可通过 --key 解密，不能在解析时拒绝。
+        WithKeyFile(InvalidKey(86), keyUri =>
+            Process(new DefaultHLSKeyProcessor(), new ParserConfig(), keyUri, "SAMPLE-AES", "0x01").Method.ShouldBe(EncryptMethod.SAMPLE_AES));
+    }
+
     private static void WithKeyFile(byte[] content, Action<string> action)
     {
         var keyPath = Path.GetTempFileName();

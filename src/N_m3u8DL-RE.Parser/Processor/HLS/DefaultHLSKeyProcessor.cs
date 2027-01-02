@@ -14,6 +14,7 @@ namespace N_m3u8DL_RE.Parser.Processor.HLS;
 public class DefaultHLSKeyProcessor : KeyProcessor
 {
     private readonly ConcurrentDictionary<(string Url, EncryptMethod Method), byte[]> KeyCache = new();
+    private int missingIvWarned;
 
     public override bool CanProcess(ExtractorType extractorType, string m3u8Url, string keyLine, string m3u8Content, ParserConfig paserConfig) => extractorType == ExtractorType.HLS;
 
@@ -50,6 +51,15 @@ public class DefaultHLSKeyProcessor : KeyProcessor
             encryptInfo.IV = parserConfig.CustomeIV;
         }
 
+        // FairPlay 的 IV 随 KEY 下发，清单可能不写；此时按分片序号推算的 IV 是错误的。fMP4 自带 IV，不受影响。
+        if (encryptInfo.IV == null && parserConfig.CustomeKey is { Length: > 0 } &&
+            (parserConfig.CustomMethod ?? encryptInfo.Method) == EncryptMethod.SAMPLE_AES &&
+            uri.StartsWith("skd://", StringComparison.OrdinalIgnoreCase) && !m3u8Content.Contains("#EXT-X-MAP") &&
+            Interlocked.Exchange(ref missingIvWarned, 1) == 0)
+        {
+            Logger.WarnMarkUp($"[darkorange3_1]{ResString.sampleAesMissingIv}[/]");
+        }
+
         var isAes128 = (parserConfig.CustomMethod ?? encryptInfo.Method) is EncryptMethod.AES_128 or EncryptMethod.AES_128_ECB;
 
         // KEY
@@ -57,7 +67,8 @@ public class DefaultHLSKeyProcessor : KeyProcessor
         {
             if (parserConfig.CustomeKey is { Length: > 0 })
             {
-                encryptInfo.Key = parserConfig.CustomeKey;
+                encryptInfo.Key = (parserConfig.CustomMethod ?? encryptInfo.Method) == EncryptMethod.SAMPLE_AES
+                    ? NormalizeAes128Key(parserConfig.CustomeKey) : parserConfig.CustomeKey;
             }
             else if (uri.ToLower().StartsWith("base64:"))
             {

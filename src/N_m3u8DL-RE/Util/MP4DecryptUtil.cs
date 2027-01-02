@@ -1,6 +1,8 @@
 ﻿using Mp4SubtitleParser;
 using N_m3u8DL_RE.Common.Log;
 using N_m3u8DL_RE.Common.Resource;
+using N_m3u8DL_RE.Common.Util;
+using N_m3u8DL_RE.CommandLine;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using N_m3u8DL_RE.Enum;
@@ -10,7 +12,29 @@ namespace N_m3u8DL_RE.Util;
 internal static partial class MP4DecryptUtil
 {
     private static readonly string ZeroKid = "00000000000000000000000000000000";
-    public static async Task<bool> DecryptAsync(DecryptEngine decryptEngine, string bin, string[]? keys, string source, string dest, string? kid, string init = "", bool isMultiDRM=false, bool preserveTimestamp = false)
+
+    /// <summary>
+    /// 用于 HLS KEY：启动时并未要求安装解密工具。已安装所选引擎时使用该引擎，否则回退到 FFmpeg。
+    /// FFmpeg 始终可用，但无法读取部分音视频混合的 cbcs 文件。
+    /// </summary>
+    internal static (DecryptEngine Engine, string BinaryPath) ResolveEngineOrFFmpeg(MyOption option)
+    {
+        if (!string.IsNullOrEmpty(option.DecryptionBinaryPath))
+        {
+            if (!File.Exists(option.DecryptionBinaryPath))
+                throw new FileNotFoundException(option.DecryptionBinaryPath);
+            return (option.DecryptionEngine, Path.GetFullPath(option.DecryptionBinaryPath));
+        }
+        var file = option.DecryptionEngine switch
+        {
+            DecryptEngine.MP4DECRYPT => GlobalUtil.FindExecutable("mp4decrypt"),
+            DecryptEngine.SHAKA_PACKAGER => BinaryToolUtil.FindShakaPackager(),
+            _ => null
+        };
+        return file != null ? (option.DecryptionEngine, file) : (DecryptEngine.FFMPEG, option.FFmpegBinaryPath!);
+    }
+
+    public static async Task<bool> DecryptAsync(DecryptEngine decryptEngine, string bin, string[]? keys, string source, string dest, string? kid, string init = "", bool isMultiDRM=false, bool preserveTimestamp = false, bool exitOnError = false)
     {
         if (keys == null || keys.Length == 0) return false;
 
@@ -115,7 +139,9 @@ internal static partial class MP4DecryptUtil
                 outputOptions += " -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof+frag_discont+skip_trailer -use_editlist 0";
             }
             // Profile 7 可能将基础层和增强层分为两条视频流，不能让 FFmpeg 默认只选择其中一条。
-            cmd = $"-loglevel error -nostdin -y{timestampOptions} -decryption_key {keyPair.Split(':')[1]} -i \"{enc}\" -map 0:v? -map 0:a? -map 0:s? -c copy {BinaryToolUtil.FFmpegStrictOptions}{outputOptions} \"{dest}\"";
+            // FFmpeg 解复用提前中断时退出码仍为 0，会把不完整的文件误当作解密成功。
+            var errorOptions = exitOnError ? " -xerror" : "";
+            cmd = $"-loglevel error -nostdin -y{errorOptions}{timestampOptions} -decryption_key {keyPair.Split(':')[1]} -i \"{enc}\" -map 0:v? -map 0:a? -map 0:s? -c copy {BinaryToolUtil.FFmpegStrictOptions}{outputOptions} \"{dest}\"";
         }
 
         var isSuccess = false;
