@@ -2136,6 +2136,30 @@ internal static class StaticText
             zhTW: "正在嘗試從文本文件搜尋KEY...",
             enUS: "Trying to search for KEY from text file..."
         ),
+        ["sampleAesUnsupported"] = new TextContainer
+        (
+            zhCN: "分片中没有可解密的 SAMPLE-AES 流, 保持原样",
+            zhTW: "分片中沒有可解密的 SAMPLE-AES 流, 保持原樣",
+            enUS: "The segments contain no streams that SAMPLE-AES decryption supports and are left as is"
+        ),
+        ["sampleAesLiveMp4"] = new TextContainer
+        (
+            zhCN: "直播录制暂不支持使用 HLS 密钥解密 SAMPLE-AES fMP4, 输出仍为加密内容. 可使用 --key 配合 --mp4-real-time-decryption",
+            zhTW: "直播錄製暫不支援使用 HLS 金鑰解密 SAMPLE-AES fMP4, 輸出仍為加密內容. 可使用 --key 配合 --mp4-real-time-decryption",
+            enUS: "SAMPLE-AES fMP4 cannot be decrypted with the HLS key while recording live streams, the output will stay encrypted. Use --key with --mp4-real-time-decryption instead"
+        ),
+        ["sampleAesMissingIv"] = new TextContainer
+        (
+            zhCN: "FairPlay 清单未提供 IV, 解密结果可能损坏, 请使用 --custom-hls-iv 指定",
+            zhTW: "FairPlay 清單未提供 IV, 解密結果可能損壞, 請使用 --custom-hls-iv 指定",
+            enUS: "The FairPlay playlist has no IV, so the decrypted output may be corrupted. Use --custom-hls-iv to supply it"
+        ),
+        ["sampleAesMultipleKeys"] = new TextContainer
+        (
+            zhCN: "SAMPLE-AES fMP4 使用了多个密钥, 无法使用 HLS 密钥解密, 请使用 --key 指定各 KID 的密钥",
+            zhTW: "SAMPLE-AES fMP4 使用了多個金鑰, 無法使用 HLS 金鑰解密, 請使用 --key 指定各 KID 的金鑰",
+            enUS: "SAMPLE-AES fMP4 uses several keys and cannot be decrypted with HLS keys, use --key to supply a key for each KID"
+        ),
         ["hlsKeyInvalidLength"] = new TextContainer
         (
             zhCN: "AES-128 密钥应为 16 字节，实际为 {0} 字节，密钥可能经过二次加密，可使用 --custom-hls-key 指定",

@@ -269,6 +269,10 @@ public static class ResString
     public static string readingInfo => GetText("readingInfo");
     public static string searchKey => GetText("searchKey");
     public static string decryptionFailed => GetText("decryptionFailed");
+    public static string sampleAesUnsupported => GetText("sampleAesUnsupported");
+    public static string sampleAesLiveMp4 => GetText("sampleAesLiveMp4");
+    public static string sampleAesMissingIv => GetText("sampleAesMissingIv");
+    public static string sampleAesMultipleKeys => GetText("sampleAesMultipleKeys");
     public static string hlsKeyInvalidLength => GetText("hlsKeyInvalidLength");
     public static string hlsKeyMissing => GetText("hlsKeyMissing");
     public static string hlsKeyInvalidInline => GetText("hlsKeyInvalidInline");

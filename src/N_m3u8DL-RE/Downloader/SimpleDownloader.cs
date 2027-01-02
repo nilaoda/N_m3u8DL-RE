@@ -19,6 +19,7 @@ namespace N_m3u8DL_RE.Downloader;
 internal class SimpleDownloader : IDownloader
 {
     DownloaderConfig DownloaderConfig;
+    private int sampleAesUnsupportedWarned;
 
     public SimpleDownloader(DownloaderConfig config)
     {
@@ -55,6 +56,14 @@ internal class SimpleDownloader : IDownloader
                     var fileBytes = File.ReadAllBytes(dResult.ActualFilePath);
                     var decrypted = ChaCha20Util.DecryptPer1024Bytes(fileBytes, key!, nonce!);
                     await File.WriteAllBytesAsync(dResult.ActualFilePath, decrypted);
+                    break;
+                }
+                // fMP4 在合并后整体解密。
+                case EncryptMethod.SAMPLE_AES when SampleAESUtil.CanDecrypt(segment.EncryptInfo) && SampleAESUtil.IsSupportedFile(dResult.ActualFilePath):
+                {
+                    if (!SampleAESUtil.DecryptFile(dResult.ActualFilePath, segment.EncryptInfo.Key!, segment.EncryptInfo.IV!) &&
+                        Interlocked.Exchange(ref sampleAesUnsupportedWarned, 1) == 0)
+                        Logger.WarnMarkUp($"[darkorange3_1]{ResString.sampleAesUnsupported}[/]");
                     break;
                 }
                 case EncryptMethod.SAMPLE_AES_CTR:

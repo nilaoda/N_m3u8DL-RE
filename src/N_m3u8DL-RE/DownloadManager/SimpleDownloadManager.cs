@@ -5,6 +5,7 @@ using N_m3u8DL_RE.Common.Enum;
 using N_m3u8DL_RE.Common.Log;
 using N_m3u8DL_RE.Common.Resource;
 using N_m3u8DL_RE.Config;
+using N_m3u8DL_RE.Crypto;
 using N_m3u8DL_RE.Downloader;
 using N_m3u8DL_RE.Entity;
 using N_m3u8DL_RE.Parser;
@@ -34,6 +35,11 @@ internal partial class SimpleDownloadManager
     private Task<bool>? hlsMediaReady;
     private bool hlsSubtitleOnlyCuts;
     private HashSet<string>? partLogMessages;
+    private string? fallbackSampleAesKey;
+
+    private static List<string> GetSampleAesKeys(IEnumerable<MediaSegment> segments) =>
+        segments.Select(s => s.EncryptInfo).Where(SampleAESUtil.CanDecrypt)
+            .Select(info => Convert.ToHexString(info.Key!).ToLowerInvariant()).Distinct().ToList();
 
     // 同一逻辑轨道的各 part 共用日志集合；各段仍检查实际配置，只合并重复的界面提示。
     // 不同轨道各有自己的集合，新的编码/分辨率/声道等信息仍会显示。
@@ -169,6 +175,10 @@ internal partial class SimpleDownloadManager
         var segments = streamSpec.Playlist?.MediaParts.SelectMany(m => m.MediaSegments);
         if (segments == null || !segments.Any()) return false;
         var mediaInit = streamSpec.Playlist!.MediaParts[0].MediaInit;
+        var sampleAesKeys = GetSampleAesKeys(segments);
+        // 开头的未加密部分共用带加密信息的 init，但自身没有 KEY。使用该流的任意 KEY 即可去除容器中的加密标记。
+        if (sampleAesKeys.Count == 0 && fallbackSampleAesKey != null)
+            sampleAesKeys.Add(fallbackSampleAesKey);
         var originalCount = segments.Count() + (mediaInit != null ? 1 : 0);
         var singleSegment = false;
         // MPD 整文件必须先下载完整字节再交给现有探测/解密/合并流程，
@@ -178,6 +188,11 @@ internal partial class SimpleDownloadManager
             Uri.TryCreate(segments.First().Url, UriKind.Absolute, out var singleUri) && singleUri.Scheme is "http" or "https";
         // 单分段尝试切片并行下载
         if (singleFile)
+        {
+            singleSegment = true;
+        }
+        // SAMPLE-AES TS 和纯音频只能按完整分片解密，不能按字节范围切分。
+        else if (segments.Count() == 1 && sampleAesKeys.Count > 0 && mediaInit == null)
         {
             singleSegment = true;
         }
@@ -838,8 +853,25 @@ internal partial class SimpleDownloadManager
             await SearchKeyAsync(currentKID);
         }
 
+        // SAMPLE-AES fMP4 (cbcs)。用户指定的 --key 优先。
+        var decryptionKeys = DownloaderConfig.MyOptions.Keys;
+        var useSampleAesKey = sampleAesKeys.Count > 0 && mediaInit != null && decryptionKeys is not { Length: > 0 } &&
+                              MP4DecryptUtil.HasEncryptedTracks(output);
+        if (useSampleAesKey)
+        {
+            if (sampleAesKeys.Count > 1)
+            {
+                Logger.Error(ResString.sampleAesMultipleKeys);
+                return false;
+            }
+            // FairPlay 打包工具可能不写入 KID。
+            if (string.IsNullOrEmpty(currentKID)) currentKID = new string('0', 32);
+            decryptionKeys = [$"{currentKID}:{sampleAesKeys[0]}"];
+            (decryptEngine, decryptionBinaryPath) = MP4DecryptUtil.ResolveEngineOrFFmpeg(DownloaderConfig.MyOptions);
+        }
         // 调用mp4decrypt解密
-        if (mergeSuccess && File.Exists(output) && !string.IsNullOrEmpty(currentKID) && DownloaderConfig.MyOptions is { MP4RealTimeDecryption: false, Keys.Length: > 0 })
+        if (mergeSuccess && File.Exists(output) && !string.IsNullOrEmpty(currentKID) &&
+            (useSampleAesKey || DownloaderConfig.MyOptions is { MP4RealTimeDecryption: false, Keys.Length: > 0 }))
         {
             var enc = output;
             // 整轨解密使用独立临时文件，不能让固定的 _dec 名称覆盖另一条轨道的输出。
@@ -849,9 +881,13 @@ internal partial class SimpleDownloadManager
             Logger.InfoMarkUp($"[grey]Decrypting using {decryptEngine}...[/]");
             try
             {
-                var result = await MP4DecryptUtil.DecryptAsync(decryptEngine, decryptionBinaryPath, DownloaderConfig.MyOptions.Keys, enc, dec, currentKID, isMultiDRM: mp4Info.isMultiDRM, preserveTimestamp: isPart);
+                var result = await MP4DecryptUtil.DecryptAsync(decryptEngine, decryptionBinaryPath, decryptionKeys, enc, dec, currentKID, isMultiDRM: mp4Info.isMultiDRM, preserveTimestamp: isPart, exitOnError: useSampleAesKey);
                 if (!result)
+                {
+                    if (decryptEngine == DecryptEngine.FFMPEG && DownloaderConfig.MyOptions.DecryptionEngine == DecryptEngine.MP4DECRYPT)
+                        Logger.Error(ResString.mp4decryptNotFound);
                     return false;
+                }
                 File.Move(dec, enc, true);
             }
             finally
